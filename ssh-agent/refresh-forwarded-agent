@@ -7,8 +7,13 @@ session=""
 tmux_socket=""
 socket="${SSH_AUTH_SOCK:-}"
 missing_agent_status=1
+standalone=0
 while (( $# > 0 )); do
     case "$1" in
+        --standalone)
+            standalone=1
+            shift
+            ;;
         --optional)
             missing_agent_status=0
             shift
@@ -62,21 +67,31 @@ agent_is_available() {
     return "$probe_status"
 }
 
-# Never replace an existing regular file or directory.
-if [[ -e "$agent_link" && ! -L "$agent_link" ]]; then
-    exit 1
-fi
-
 candidates=()
-if [[ -n "$session" || -n "${TMUX:-}" ]]; then
-    tmux_args=()
-    [[ -z "$tmux_socket" ]] || tmux_args+=(-S "$tmux_socket")
-    tmux_args+=(show-environment)
-    [[ -z "$session" ]] || tmux_args+=(-t "$session")
-    value=$(tmux "${tmux_args[@]}" SSH_AUTH_SOCK 2>/dev/null) || value=""
-    [[ "$value" != SSH_AUTH_SOCK=* ]] || candidates+=("${value#SSH_AUTH_SOCK=}")
+if (( standalone )); then
+    candidates+=("$socket")
+else
+    # Never replace an existing regular file or directory.
+    if [[ -e "$agent_link" && ! -L "$agent_link" ]]; then
+        exit 1
+    fi
+    if [[ -n "$session" || -n "${TMUX:-}" ]]; then
+        tmux_args=()
+        [[ -z "$tmux_socket" ]] || tmux_args+=(-S "$tmux_socket")
+        tmux_args+=(show-environment)
+        [[ -z "$session" ]] || tmux_args+=(-t "$session")
+        for variable in FORWARDED_SSH_AUTH_SOCK SSH_AUTH_SOCK; do
+            value=$(tmux "${tmux_args[@]}" "$variable" 2>/dev/null) || value=""
+            if [[ "$value" == "$variable="* ]]; then
+                candidates+=("${value#*=}")
+            fi
+        done
+    fi
+    [[ -z "$socket" ]] || candidates+=("$socket")
+    if [[ -n "${FORWARDED_SSH_AUTH_SOCK:-}" && "$FORWARDED_SSH_AUTH_SOCK" != "$socket" ]]; then
+        candidates+=("$FORWARDED_SSH_AUTH_SOCK")
+    fi
 fi
-[[ -z "$socket" ]] || candidates+=("$socket")
 candidates+=("$agent_link")
 
 for candidate in "${candidates[@]}"; do
@@ -84,6 +99,10 @@ for candidate in "${candidates[@]}"; do
     target=$(resolve_socket "$candidate" 2>/dev/null) || continue
     [[ -S "$target" && -O "$target" ]] || continue
     agent_is_available "$target" || continue
+    if (( standalone )); then
+        printf '%s\n' "$candidate"
+        exit 0
+    fi
     [[ $(readlink -- "$agent_link" 2>/dev/null) != "$target" ]] || exit 0
 
     # Rename within the same directory makes the link update atomic.

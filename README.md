@@ -13,20 +13,19 @@ checks have a three-second deadline without requiring GNU `timeout`.
 
 ## Forwarded SSH agent
 
-Connect to the VM with SSH agent forwarding enabled. Bash and `go-tmux` set
-`SSH_AUTH_SOCK` to `~/.ssh/forwarded-agent.sock`. Hooks refresh the symlink on
-tmux session creation, attachment, and switching. The helper checks that the
-socket belongs to the current user and that `ssh-add -l` succeeds, then replaces
-the link atomically. An unavailable agent leaves the current link unchanged.
-No keys or machine-specific socket paths are stored in the repository. The
-tmux hooks use `--optional`: an unavailable agent leaves the link unchanged
-and does not display a failed-command message when switching sessions.
+Connect to the VM with SSH agent forwarding enabled. Interactive Bash shells
+and shells inside tmux use `~/.ssh/forwarded-agent.sock`. Bash saves the incoming
+socket in `FORWARDED_SSH_AUTH_SOCK` so tmux can refresh the symlink on session
+creation, attachment, and switching. A standalone non-interactive Bash command
+prefers its own forwarded socket and falls back to a working shared link.
 
-After deploying into an existing environment, load the shell setup once:
+The helper checks that the socket belongs to the current user and that
+`ssh-add -l` succeeds before replacing the link atomically. The tmux hooks use
+`--optional` to skip an unavailable agent quietly.
 
-```bash
-source ~/.bashrc
-```
+Open a fresh SSH connection with agent forwarding after deploying the update.
+In a shell with a working forwarded socket, run `source ~/.bashrc` to load the
+new shell setup.
 
 If a tmux server is already running, load just the new hooks:
 
